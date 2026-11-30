@@ -24,3 +24,12 @@ export const sourceUrl = (s: Source) => s.youtube_url ?? s.soundcloud_url ?? s.a
 /** Short name of where the song comes from. */
 export const sourceName = (s: Pick<SongRequest, "provider">) =>
   s.provider === "soundcloud" ? "SoundCloud" : s.provider === "audio" ? "Audio file" : "YouTube";
+
+/** "Same song" identity across providers (matches song_media_key in the database). */
+export function songKey(s: Pick<SongRequest, "provider" | "youtube_video_id" | "soundcloud_track_id" | "audio_url">) {
+  return s.provider === "soundcloud"
+    ? `sc:${s.soundcloud_track_id}`
+    : s.provider === "audio"
+      ? `au:${s.audio_url}`
+      : `yt:${s.youtube_video_id}`;
+}

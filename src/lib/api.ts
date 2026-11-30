@@ -17,6 +17,7 @@ import type {
   SongRequest,
 } from "@/lib/types";
 import { notifyDriverOfRequest } from "@/lib/push/client";
+import { songKey } from "@/lib/sources";
 import { supabase } from "@/lib/supabase/client";
 
 async function rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
@@ -191,6 +192,35 @@ export async function getQueue(rideId: string): Promise<QueueItem[]> {
     .order("position", { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []) as QueueItem[];
+}
+
+/**
+ * Songs from the driver's own rides, newest first, one per song: the
+ * driver's "Recent" list for adding a song again. Skips songs that were
+ * turned down or taken out before they played.
+ */
+export async function getRecentSongs(limit = 60): Promise<QueueItem[]> {
+  const uid = await getSessionUserId();
+  if (!uid) return [];
+  const { data, error } = await supabase()
+    .from("song_requests")
+    .select("*, passenger:passengers(nickname), ride:rides!inner(driver_id)")
+    .eq("ride.driver_id", uid)
+    .or("status.in.(queued,playing,played),and(status.eq.removed,started_at.not.is.null)")
+    .order("created_at", { ascending: false })
+    .limit(300);
+  if (error) throw new Error(error.message);
+  const seen = new Set<string>();
+  const songs: QueueItem[] = [];
+  for (const row of (data ?? []) as (QueueItem & { ride?: unknown })[]) {
+    const key = songKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    delete row.ride;
+    songs.push(row);
+    if (songs.length >= limit) break;
+  }
+  return songs;
 }
 
 export async function getPassengers(rideId: string): Promise<Passenger[]> {

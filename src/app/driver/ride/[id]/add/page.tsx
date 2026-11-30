@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronLeft, FileAudio, Link2, Search } from "lucide-react";
+import { Check, ChevronLeft, FileAudio, History, Link2, Search } from "lucide-react";
+import { RecentSongsPanel } from "@/components/driver/RecentSongsPanel";
 import { useDriverRide } from "@/components/driver/RideContext";
 import {
   AudioLinkPanel,
@@ -20,9 +21,10 @@ import { Notice } from "@/components/ui";
 import { driverAddAudioLink, driverAddSong, driverAddSoundCloudSong } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
 import { matchSpotifyTrack } from "@/lib/music/client";
-import type { RequestSource, SpotifyTrack, VideoResult } from "@/lib/types";
+import { songKey } from "@/lib/sources";
+import type { QueueItem, RequestSource, SpotifyTrack, VideoResult } from "@/lib/types";
 
-type Tab = "search" | "soundcloud" | "spotify" | "paste" | "file";
+type Tab = "search" | "recent" | "soundcloud" | "spotify" | "paste" | "file";
 
 /** Driver adds songs to their own ride: YouTube search or paste a link. */
 export default function DriverAddSongPage() {
@@ -62,6 +64,9 @@ export default function DriverAddSongPage() {
     queue
       .filter((q) => q.soundcloud_track_id && (q.status === "pending" || q.status === "queued" || q.status === "playing"))
       .map((q) => q.soundcloud_track_id!),
+  );
+  const keysInQueue = new Set(
+    queue.filter((q) => q.status === "pending" || q.status === "queued" || q.status === "playing").map(songKey),
   );
   const audioInQueue = new Set(
     queue
@@ -130,6 +135,41 @@ export default function DriverAddSongPage() {
     },
     [ride.id, refresh],
   );
+  /** Recent tab: add a song from an earlier ride again. */
+  const addAgain = useCallback(
+    async (song: QueueItem) => {
+      setAdding(songKey(song));
+      setError(null);
+      setAdded(null);
+      const base = { rideId: ride.id, title: song.title, artist: song.artist, durationSeconds: song.duration_seconds };
+      try {
+        if (song.provider === "audio" && song.audio_url) {
+          await driverAddAudioLink({ ...base, url: song.audio_url });
+        } else if (song.provider === "soundcloud" && song.soundcloud_track_id && song.soundcloud_url) {
+          await driverAddSoundCloudSong({
+            ...base,
+            trackId: song.soundcloud_track_id,
+            url: song.soundcloud_url,
+            artworkUrl: song.thumbnail_url.startsWith("https://") ? song.thumbnail_url : null,
+          });
+        } else if (song.youtube_video_id) {
+          await driverAddSong({
+            ...base,
+            videoId: song.youtube_video_id,
+            source: song.source,
+            spotifyTrackId: song.spotify_track_id,
+          });
+        }
+        setAdded(song.title);
+      } catch (err) {
+        setError(friendlyError(err));
+      } finally {
+        setAdding(null);
+        refresh();
+      }
+    },
+    [ride.id, refresh],
+  );
   const addAudioLink = useCallback(
     async (pick: AudioLinkPick) => {
       setAdding(pick.url);
@@ -188,11 +228,14 @@ export default function DriverAddSongPage() {
         <div
           role="tablist"
           aria-label="How to add a song"
-          // 4 tabs: two per row; 3 or 5: three per row.
-          className={`grid ${spotifyConfigured === soundCloudConfigured ? "grid-cols-3" : "grid-cols-2"} gap-2`}
+          // 4 tabs: two per row; 5 or 6: three per row.
+          className={`grid ${spotifyConfigured || soundCloudConfigured ? "grid-cols-3" : "grid-cols-2"} gap-2`}
         >
           <TabButton active={tab === "search"} onClick={() => setTab("search")} icon={<Search className="size-4" />}>
             YouTube
+          </TabButton>
+          <TabButton active={tab === "recent"} onClick={() => setTab("recent")} icon={<History className="size-4" />}>
+            Recent
           </TabButton>
           {soundCloudConfigured && (
             <TabButton active={tab === "soundcloud"} onClick={() => setTab("soundcloud")} icon={<SoundCloudIcon className="size-4" />}>
@@ -212,7 +255,9 @@ export default function DriverAddSongPage() {
           </TabButton>
         </div>
         <div className="mt-4">
-          {tab === "file" ? (
+          {tab === "recent" ? (
+            <RecentSongsPanel onAdd={addAgain} adding={adding} inQueue={keysInQueue} />
+          ) : tab === "file" ? (
             <AudioLinkPanel
               key={fileLink}
               initialValue={fileLink}
@@ -258,6 +303,8 @@ export default function DriverAddSongPage() {
                 inQueue={inQueue}
                 disabled={false}
                 onUnavailable={() => setSearchConfigured(false)}
+                // Driver only: remember searches on this phone.
+                historyKey={`taxidj-search-history:${ride.driver_id}`}
               />
             )
           ) : (

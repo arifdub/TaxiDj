@@ -5,8 +5,9 @@
 // shows them on a white card.
 
 import { useEffect, useRef, useState } from "react";
-import { Check, FileAudio, Music, Plus, Search, X } from "lucide-react";
+import { Check, FileAudio, History, Music, Plus, Search, X } from "lucide-react";
 import { Button, Notice, SongSkeleton, Spinner, Thumbnail, YouTubeIcon } from "@/components/ui";
+import { RESULTS_FRESH_MS, useSearchHistory, type SearchHistoryEntry } from "@/hooks/useSearchHistory";
 import { friendlyError } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import type { RequestSource, SpotifyTrack, VideoResult } from "@/lib/types";
@@ -49,26 +50,50 @@ export function SearchPanel({
   inQueue,
   disabled,
   onUnavailable,
+  historyKey = null,
 }: {
   onAdd: (v: VideoResult) => void;
   adding: string | null;
   inQueue: Set<string>;
   disabled: boolean;
   onUnavailable: () => void;
+  /** Remember searches (and their results) on this device under this key. Driver only. */
+  historyKey?: string | null;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<VideoResult[] | null>(null);
+  /** When the results shown are saved ones: when they were found. */
+  const [savedAt, setSavedAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const history = useSearchHistory(historyKey);
 
-  async function search(e: React.FormEvent) {
+  function search(e: React.FormEvent) {
     e.preventDefault();
-    const q = query.trim();
+    void runSearch(query);
+  }
+
+  /** Recent search tapped: show its saved songs at once, or search again if they're old. */
+  function pickRecent(entry: SearchHistoryEntry) {
+    setQuery(entry.q);
+    setError(null);
+    if (entry.results.length && Date.now() - entry.at < RESULTS_FRESH_MS) {
+      setResults(entry.results);
+      setSavedAt(entry.at);
+      history.save(entry.q, entry.results); // move it to the top
+    } else {
+      void runSearch(entry.q);
+    }
+  }
+
+  async function runSearch(text: string) {
+    const q = text.trim();
     if (!q) return;
     inputRef.current?.blur(); // hide the mobile keyboard so results are visible
     setLoading(true);
     setError(null);
+    setSavedAt(null);
     try {
       const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`);
       const data = await res.json().catch(() => ({}));
@@ -83,6 +108,7 @@ export function SearchPanel({
         return;
       }
       setResults(data.results);
+      if (data.results?.length) history.save(q, data.results);
     } catch (err) {
       setError(friendlyError(err, "Music search is unavailable right now. You can still paste a YouTube link."));
     } finally {
@@ -106,7 +132,14 @@ export function SearchPanel({
             id="search"
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              // Clearing the box goes back to the recent searches.
+              if (historyKey && !e.target.value) {
+                setResults(null);
+                setError(null);
+              }
+            }}
             placeholder="Song or artist…"
             enterKeyHint="search"
             autoComplete="off"
@@ -128,6 +161,16 @@ export function SearchPanel({
           <p className="py-8 text-center text-zinc-500">No results. Try a different search.</p>
         ) : results ? (
           <section aria-label="Music results">
+            {savedAt && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-zinc-100 px-3 py-2 text-xs text-zinc-600">
+                <span className="flex items-center gap-1.5">
+                  <History className="size-4 shrink-0" aria-hidden /> Saved results from {timeAgo(savedAt)}
+                </span>
+                <button type="button" onClick={() => void runSearch(query)} className="min-h-9 shrink-0 px-1 font-bold text-queue">
+                  Search again
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-between pb-1">
               <h3 className="text-xs font-black uppercase tracking-widest text-zinc-500">Music results</h3>
               {/* Attribution: results come from the official YouTube Data API. */}
@@ -148,11 +191,75 @@ export function SearchPanel({
               ))}
             </ul>
           </section>
+        ) : history.entries.length ? (
+          <RecentSearches entries={history.entries} onPick={pickRecent} onRemove={history.remove} onClear={history.clear} />
         ) : (
           <p className="py-8 text-center text-zinc-500">Search for any song or artist.</p>
         )}
       </div>
     </div>
+  );
+}
+
+/** "3 min ago", "yesterday", "5 days ago". */
+function timeAgo(at: number) {
+  const min = Math.round((Date.now() - at) / 60000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "yesterday" : `${d} days ago`;
+}
+
+function RecentSearches({
+  entries,
+  onPick,
+  onRemove,
+  onClear,
+}: {
+  entries: SearchHistoryEntry[];
+  onPick: (e: SearchHistoryEntry) => void;
+  onRemove: (q: string) => void;
+  onClear: () => void;
+}) {
+  return (
+    <section aria-label="Recent searches">
+      <div className="flex items-center justify-between pb-1">
+        <h3 className="text-xs font-black uppercase tracking-widest text-zinc-500">Recent searches</h3>
+        <button type="button" onClick={onClear} className="min-h-9 px-1 text-xs font-bold text-zinc-500 hover:text-ink">
+          Clear all
+        </button>
+      </div>
+      <ul className="divide-y divide-zinc-100">
+        {entries.map((e) => (
+          <li key={e.q} className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onPick(e)}
+              className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-xl px-1 text-left hover:bg-zinc-50"
+            >
+              <History className="size-5 shrink-0 text-zinc-400" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-base font-bold">{e.q}</span>
+                <span className="block text-xs text-zinc-500">
+                  {e.results.length ? `${e.results.length} songs · ` : ""}
+                  {timeAgo(e.at)}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onRemove(e.q)}
+              aria-label={`Remove “${e.q}” from recent searches`}
+              className="grid size-11 shrink-0 place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-ink"
+            >
+              <X className="size-5" aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
