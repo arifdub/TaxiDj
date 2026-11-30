@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
-import { isYouTubeSearchConfigured, searchMusic, YouTubeError } from "@/lib/youtube/service";
+import { isYouTubeSearchConfigured, searchEverything, searchMusic, YouTubeError } from "@/lib/youtube/service";
 
-// GET /api/youtube/search?q=blinding+lights
-// Music-focused search via the official YouTube Data API (Music category +
-// local ranking). Runs on the server so the API key stays secret.
+// GET /api/youtube/search?q=blinding+lights[&scope=all]
+// Default: music-focused search via the official YouTube Data API (Music
+// category + local ranking). scope=all: every kind of video (podcasts,
+// talks, …). Runs on the server so the API key stays secret.
 export async function GET(req: Request) {
-  const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
+  const params = new URL(req.url).searchParams;
+  const q = params.get("q")?.trim() ?? "";
+  const all = params.get("scope") === "all";
 
   if (!isYouTubeSearchConfigured()) {
     return NextResponse.json({ error: "NOT_CONFIGURED" }, { status: 503 });
@@ -19,7 +22,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const results = await searchMusic(q);
+    const results = all ? await searchEverything(q) : await searchMusic(q);
     return NextResponse.json(
       { results },
       // Identical searches are served from Vercel's CDN to save API quota.

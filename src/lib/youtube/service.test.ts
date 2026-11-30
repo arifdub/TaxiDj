@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { searchMusic } = await import("./service");
+const { searchEverything, searchMusic } = await import("./service");
 
 interface FakeVideo {
   id: string;
@@ -125,5 +125,30 @@ describe("searchMusic", () => {
     expect(searches).toHaveLength(2);
     expect(searches[1].searchParams.has("videoCategoryId")).toBe(false);
     expect(results.map((r) => r.videoId)).toEqual([id(1), id(3), id(2)]); // de-duplicated, scene last
+  });
+});
+
+describe("searchEverything", () => {
+  it("searches all of YouTube (no Music category) and keeps YouTube's order, podcasts included", async () => {
+    const calls = mockYouTube(
+      [],
+      [
+        { id: id(1), title: "The Joe Show - Episode 212", channel: "Joe Podcast", duration: "PT2H14M", categoryId: "22" },
+        { id: id(2), title: "Stand-up special", channel: "Comedy", duration: "PT58M", categoryId: "23" },
+        { id: id(3), title: "A song", channel: "Artist", duration: "PT3M" },
+      ],
+    );
+    const results = await searchEverything("joe show");
+    const search = calls.find((u) => u.pathname.endsWith("/search"))!;
+    expect(search.searchParams.has("videoCategoryId")).toBe(false);
+    expect(Object.fromEntries(search.searchParams)).toMatchObject({
+      type: "video",
+      q: "joe show",
+      videoEmbeddable: "true",
+      safeSearch: "moderate",
+      regionCode: "IE",
+    });
+    expect(results.map((r) => r.videoId)).toEqual([id(1), id(2), id(3)]);
+    expect(results[0].durationSeconds).toBe(2 * 3600 + 14 * 60);
   });
 });

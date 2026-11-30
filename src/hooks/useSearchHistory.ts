@@ -7,10 +7,14 @@ import type { VideoResult } from "@/lib/types";
 // results it found, so tapping a recent search shows its songs again at
 // once without using another YouTube search. Passengers don't get this.
 
+export type SearchScope = "music" | "all";
+
 export interface SearchHistoryEntry {
   q: string;
   at: number;
   results: VideoResult[];
+  /** Music search, or all of YouTube. */
+  scope: SearchScope;
 }
 
 const MAX_ENTRIES = 15;
@@ -37,7 +41,12 @@ function read(key: string): SearchHistoryEntry[] {
     if (Array.isArray(parsed)) {
       value = parsed
         .filter((e) => e && typeof e.q === "string" && typeof e.at === "number")
-        .map((e) => ({ q: e.q, at: e.at, results: Array.isArray(e.results) ? e.results : [] }));
+        .map((e) => ({
+          q: e.q,
+          at: e.at,
+          results: Array.isArray(e.results) ? e.results : [],
+          scope: e.scope === "all" ? ("all" as const) : ("music" as const),
+        }));
     }
   } catch {
     // Unreadable: start again.
@@ -64,7 +73,8 @@ function subscribe(cb: () => void) {
   };
 }
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const same = (a: SearchHistoryEntry, q: string, scope: SearchScope) =>
+  a.scope === scope && a.q.trim().toLowerCase() === q.trim().toLowerCase();
 
 /** Recent searches stored under `key`; pass null to turn history off. */
 export function useSearchHistory(key: string | null) {
@@ -75,16 +85,16 @@ export function useSearchHistory(key: string | null) {
   );
 
   const save = useCallback(
-    (q: string, results: VideoResult[]) => {
+    (q: string, results: VideoResult[], scope: SearchScope) => {
       if (!key || !q.trim()) return;
-      const rest = read(key).filter((e) => !same(e.q, q));
-      write(key, [{ q: q.trim(), at: Date.now(), results: results.slice(0, 25) }, ...rest].slice(0, MAX_ENTRIES));
+      const rest = read(key).filter((e) => !same(e, q, scope));
+      write(key, [{ q: q.trim(), at: Date.now(), results: results.slice(0, 25), scope }, ...rest].slice(0, MAX_ENTRIES));
     },
     [key],
   );
   const remove = useCallback(
-    (q: string) => {
-      if (key) write(key, read(key).filter((e) => !same(e.q, q)));
+    (q: string, scope: SearchScope) => {
+      if (key) write(key, read(key).filter((e) => !same(e, q, scope)));
     },
     [key],
   );

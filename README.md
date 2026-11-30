@@ -144,6 +144,10 @@ Nothing is removed, and a word the passenger typed (e.g. "reaction") is never pe
 
 Quota notes: a music search costs about 101 units (`search.list` plus one `videos.list` for durations, categories and player shape). If the Music category returns fewer than 8 videos, a second all-categories search tops it up (about 201 units in total). The default quota is 10,000 units per day. Identical searches are cached on Vercel's CDN for an hour, and each IP is limited to 30 searches per minute (best effort, per server instance).
 
+**All of YouTube.** A **Music / All of YouTube** switch under the search box (passengers and driver) searches every kind of video instead: podcasts, talks, comedy, news and so on (`/api/youtube/search?scope=all`, `searchEverything` in `src/lib/youtube/service.ts`). It's the same official `search.list` without the Music category or music ranking, in YouTube's own relevance order, still limited to videos that may be embedded, with `safeSearch=moderate`; live and upcoming streams are left out. About 101 units per search.
+
+**Driver search history.** On the driver's Add song page, YouTube searches are remembered on that phone (last 15, with the results each found, `src/hooks/useSearchHistory.ts`); tapping one shows its saved results without a new search. The **Recent** tab lists songs from the driver's own rides to add again (`getRecentSongs` in `src/lib/api.ts`).
+
 **Without a key:** search shows "Music search isn't set up on this Taxi DJ yet" and switches to paste-link mode. Pasted links still work: their metadata comes from YouTube's official keyless **oEmbed** endpoint.
 
 Accepted links: `youtube.com/watch?v=…`, `m.youtube.com`, `youtu.be/…`, `/shorts/…`, `/embed/…`, `/live/…`, and `music.youtube.com/watch?v=…`. Links on any other domain are rejected. Playlist-only links are politely declined.

@@ -202,6 +202,40 @@ export async function searchMusic(query: string, maxResults = 15): Promise<Video
 }
 
 /**
+ * "All of YouTube" search: any embeddable video (podcasts, talks, comedy,
+ * news, music…), in YouTube's own relevance order. Official Data API only;
+ * live and upcoming streams are left out (they can't be queued like a song).
+ */
+export async function searchEverything(query: string, maxResults = 20): Promise<VideoResult[]> {
+  const params = new URLSearchParams({
+    part: "snippet",
+    type: "video",
+    q: query,
+    maxResults: String(Math.min(50, maxResults + 5)),
+    videoEmbeddable: "true",
+    safeSearch: "moderate",
+    order: "relevance",
+    regionCode: "IE",
+    relevanceLanguage: "en",
+    key: apiKey(),
+  });
+  const data = await getJson(`${API}/search?${params}`);
+  const ids: string[] = (data.items ?? [])
+    .map((item: { id?: { videoId?: string } }) => item.id?.videoId)
+    .filter(isValidVideoId);
+  const details = await videosById(ids);
+  const byId = new Map(details.map((v) => [v.id, v]));
+  return ids
+    .map((id) => byId.get(id))
+    .filter((v): v is ApiVideo => {
+      const live = v?.snippet?.liveBroadcastContent;
+      return Boolean(v) && live !== "live" && live !== "upcoming";
+    })
+    .slice(0, maxResults)
+    .map(toResult);
+}
+
+/**
  * Looks up metadata for a single video. Uses the Data API when configured,
  * otherwise the official oEmbed endpoint (no duration available).
  */

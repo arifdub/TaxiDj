@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, FileAudio, History, Music, Plus, Search, X } from "lucide-react";
 import { Button, Notice, SongSkeleton, Spinner, Thumbnail, YouTubeIcon } from "@/components/ui";
-import { RESULTS_FRESH_MS, useSearchHistory, type SearchHistoryEntry } from "@/hooks/useSearchHistory";
+import { RESULTS_FRESH_MS, useSearchHistory, type SearchHistoryEntry, type SearchScope } from "@/hooks/useSearchHistory";
 import { friendlyError } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import type { RequestSource, SpotifyTrack, VideoResult } from "@/lib/types";
@@ -68,26 +68,37 @@ export function SearchPanel({
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const history = useSearchHistory(historyKey);
+  /** Music-only search, or everything on YouTube (podcasts, talks, …). */
+  const [scope, setScope] = useState<SearchScope>("music");
+  const all = scope === "all";
 
   function search(e: React.FormEvent) {
     e.preventDefault();
-    void runSearch(query);
+    void runSearch(query, scope);
+  }
+
+  function changeScope(next: SearchScope) {
+    if (next === scope) return;
+    setScope(next);
+    // Already searched: show the same search in the other mode.
+    if (query.trim() && (results || error)) void runSearch(query, next);
   }
 
   /** Recent search tapped: show its saved songs at once, or search again if they're old. */
   function pickRecent(entry: SearchHistoryEntry) {
     setQuery(entry.q);
+    setScope(entry.scope);
     setError(null);
     if (entry.results.length && Date.now() - entry.at < RESULTS_FRESH_MS) {
       setResults(entry.results);
       setSavedAt(entry.at);
-      history.save(entry.q, entry.results); // move it to the top
+      history.save(entry.q, entry.results, entry.scope); // move it to the top
     } else {
-      void runSearch(entry.q);
+      void runSearch(entry.q, entry.scope);
     }
   }
 
-  async function runSearch(text: string) {
+  async function runSearch(text: string, searchScope: SearchScope) {
     const q = text.trim();
     if (!q) return;
     inputRef.current?.blur(); // hide the mobile keyboard so results are visible
@@ -95,7 +106,7 @@ export function SearchPanel({
     setError(null);
     setSavedAt(null);
     try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}${searchScope === "all" ? "&scope=all" : ""}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (data.error === "NOT_CONFIGURED") return onUnavailable();
@@ -108,7 +119,7 @@ export function SearchPanel({
         return;
       }
       setResults(data.results);
-      if (data.results?.length) history.save(q, data.results);
+      if (data.results?.length) history.save(q, data.results, searchScope);
     } catch (err) {
       setError(friendlyError(err, "Music search is unavailable right now. You can still paste a YouTube link."));
     } finally {
@@ -119,7 +130,7 @@ export function SearchPanel({
   return (
     <div>
       <h2 className="mb-3 flex items-center gap-2 text-lg font-black">
-        <Music className="size-5 text-taxi-dark" aria-hidden /> Search Music
+        <Music className="size-5 text-taxi-dark" aria-hidden /> {all ? "Search YouTube" : "Search Music"}
       </h2>
       <form onSubmit={search} role="search" className="flex gap-2">
         <label htmlFor="search" className="sr-only">
@@ -140,7 +151,7 @@ export function SearchPanel({
                 setError(null);
               }
             }}
-            placeholder="Song or artist…"
+            placeholder={all ? "Podcast, show, song…" : "Song or artist…"}
             enterKeyHint="search"
             autoComplete="off"
             maxLength={100}
@@ -151,6 +162,28 @@ export function SearchPanel({
           {!loading && <Search className="size-5" aria-hidden />}
         </Button>
       </form>
+      <div role="radiogroup" aria-label="What to search" className="mt-2 grid grid-cols-2 gap-1 rounded-2xl bg-zinc-100 p-1">
+        {(
+          [
+            ["music", "Music"],
+            ["all", "All of YouTube"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={scope === value}
+            onClick={() => changeScope(value)}
+            className={`min-h-11 rounded-xl text-sm font-bold ${scope === value ? "bg-white text-ink shadow-sm" : "text-zinc-500"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {all && (
+        <p className="mt-1.5 text-xs text-zinc-500">Podcasts, talks, comedy, news and more: anything that can play in Taxi DJ.</p>
+      )}
 
       <div className="mt-4" aria-live="polite">
         {loading ? (
@@ -160,19 +193,19 @@ export function SearchPanel({
         ) : results?.length === 0 ? (
           <p className="py-8 text-center text-zinc-500">No results. Try a different search.</p>
         ) : results ? (
-          <section aria-label="Music results">
+          <section aria-label={all ? "YouTube results" : "Music results"}>
             {savedAt && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-zinc-100 px-3 py-2 text-xs text-zinc-600">
                 <span className="flex items-center gap-1.5">
                   <History className="size-4 shrink-0" aria-hidden /> Saved results from {timeAgo(savedAt)}
                 </span>
-                <button type="button" onClick={() => void runSearch(query)} className="min-h-9 shrink-0 px-1 font-bold text-queue">
+                <button type="button" onClick={() => void runSearch(query, scope)} className="min-h-9 shrink-0 px-1 font-bold text-queue">
                   Search again
                 </button>
               </div>
             )}
             <div className="flex items-center justify-between pb-1">
-              <h3 className="text-xs font-black uppercase tracking-widest text-zinc-500">Music results</h3>
+              <h3 className="text-xs font-black uppercase tracking-widest text-zinc-500">{all ? "YouTube results" : "Music results"}</h3>
               {/* Attribution: results come from the official YouTube Data API. */}
               <span className="flex items-center gap-1 text-[11px] font-semibold text-zinc-500">
                 from <YouTubeIcon className="h-3 w-auto" />
@@ -194,7 +227,9 @@ export function SearchPanel({
         ) : history.entries.length ? (
           <RecentSearches entries={history.entries} onPick={pickRecent} onRemove={history.remove} onClear={history.clear} />
         ) : (
-          <p className="py-8 text-center text-zinc-500">Search for any song or artist.</p>
+          <p className="py-8 text-center text-zinc-500">
+            {all ? "Search for any podcast, show or video." : "Search for any song or artist."}
+          </p>
         )}
       </div>
     </div>
@@ -220,7 +255,7 @@ function RecentSearches({
 }: {
   entries: SearchHistoryEntry[];
   onPick: (e: SearchHistoryEntry) => void;
-  onRemove: (q: string) => void;
+  onRemove: (q: string, scope: SearchScope) => void;
   onClear: () => void;
 }) {
   return (
@@ -233,7 +268,7 @@ function RecentSearches({
       </div>
       <ul className="divide-y divide-zinc-100">
         {entries.map((e) => (
-          <li key={e.q} className="flex items-center gap-1">
+          <li key={`${e.scope}:${e.q}`} className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => onPick(e)}
@@ -243,14 +278,15 @@ function RecentSearches({
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-base font-bold">{e.q}</span>
                 <span className="block text-xs text-zinc-500">
-                  {e.results.length ? `${e.results.length} songs · ` : ""}
+                  {e.scope === "all" ? "All of YouTube · " : ""}
+                  {e.results.length ? `${e.results.length} ${e.scope === "all" ? "results" : "songs"} · ` : ""}
                   {timeAgo(e.at)}
                 </span>
               </span>
             </button>
             <button
               type="button"
-              onClick={() => onRemove(e.q)}
+              onClick={() => onRemove(e.q, e.scope)}
               aria-label={`Remove “${e.q}” from recent searches`}
               className="grid size-11 shrink-0 place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-ink"
             >
